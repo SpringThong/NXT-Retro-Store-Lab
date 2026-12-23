@@ -1,0 +1,62 @@
+# Kênh thử của Chợ. Tạo bản có số cao hơn từ gói đang phát hành (chương trình giữ nguyên),
+# đăng ở kho này rồi làm mới danh mục thử. Người dùng thường không thấy kênh này.
+name: Tạo bản thử
+on:
+  workflow_dispatch:
+    inputs:
+      app:
+        description: Ứng dụng
+        type: choice
+        default: all
+        options: [all, tube, movie, music, booknest, file, gamepad, desk, bricktok, '2048', chỉ làm mới danh mục]
+      version:
+        description: Số phiên bản (để trống thì tự tăng)
+        required: false
+  schedule:
+    - cron: '28 */3 * * *'
+permissions: {}
+concurrency:
+  group: nxt-store-lab
+  cancel-in-progress: false
+jobs:
+  lab:
+    name: Bản thử
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CHANNEL: NXT-Retro-Store-Lab
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: SpringThong/NXT-Retro-Store
+          ssh-key: ${{ secrets.NXT_STORE_DEPLOY_KEY }}
+          persist-credentials: false
+      - name: Tạo và đăng bản thử
+        if: github.event_name == 'workflow_dispatch' && !startsWith(inputs.app, 'chỉ')
+        env:
+          APP: ${{ inputs.app }}
+          VERSION: ${{ inputs.version }}
+        run: python3 -B tools/store_lab.py "$APP" ${VERSION:+--version "$VERSION"}
+      - name: Làm mới danh mục thử
+        env:
+          STORE_KEY: ${{ secrets.NXT_STORE_SIGNING_KEY }}
+        run: |
+          python3 -B tools/store_publish.py pull "$CHANNEL" current
+          umask 077
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$STORE_KEY" > "$key"
+          unset STORE_KEY
+          code=0
+          python3 -B tools/store_feed.py --lab --current current --out next --key "$key" || code=$?
+          [[ $code == 0 || $code == 9 ]]
+          python3 -B tools/store_publish.py push "$CHANNEL" next
+          [[ $code == 0 ]]
+      - name: Giữ lịch chạy
+        run: |
+          curl -fsS --retry 3 -X PUT -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/workflows/thu.yml/enable"
