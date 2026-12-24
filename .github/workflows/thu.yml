@@ -13,7 +13,7 @@ on:
         description: Số phiên bản (để trống thì tự tăng)
         required: false
   schedule:
-    - cron: '28 */3 * * *'
+    - cron: '34 */2 * * *'
 permissions: {}
 concurrency:
   group: nxt-store-lab
@@ -56,7 +56,11 @@ jobs:
           [[ $code == 0 || $code == 9 ]]
           python3 -B tools/store_publish.py push "$CHANNEL" next
           [[ $code == 0 ]]
+      # GitHub tắt lịch của kho 60 ngày không có thay đổi. Chỉ gia hạn hai lần mỗi tháng: gọi sau mỗi
+      # lượt chạy có thể làm lịch bị tính lại từ đầu.
       - name: Giữ lịch chạy
+        if: github.event_name == 'schedule'
         run: |
+          case $(date -u +%d%H) in 0100|1500) ;; *) exit 0 ;; esac
           curl -fsS --retry 3 -X PUT -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
             "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/workflows/thu.yml/enable"

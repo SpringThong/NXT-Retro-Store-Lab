@@ -1,0 +1,12 @@
+# Tạm thời: xem GitHub có chạy lịch của kho này không. Không đọc, không ghi gì.
+name: Thử lịch
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+permissions: {}
+jobs:
+  nhip:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: date -u
