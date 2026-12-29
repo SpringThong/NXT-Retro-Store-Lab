@@ -1,5 +1,5 @@
-# Kênh thử của Chợ. Tạo bản có số cao hơn từ gói đang phát hành (chương trình giữ nguyên),
-# đăng ở kho này rồi làm mới danh mục thử. Người dùng thường không thấy kênh này.
+# Kênh thử của Chợ và Kho giao diện. Tạo bản có số cao hơn từ gói đang phát hành (chương trình giữ nguyên),
+# đăng ở kho này rồi làm mới danh mục thử (gồm cả pre-release của Kho giao diện). Người dùng thường không thấy kênh này.
 name: Tạo bản thử
 on:
   workflow_dispatch:
@@ -30,7 +30,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       CHANNEL: NXT-Retro-Store-Lab
     steps:
-      - uses: actions/checkout@v4
+      - id: checkout
+        uses: actions/checkout@v4
         with:
           repository: SpringThong/NXT-Retro-Store
           ssh-key: ${{ secrets.NXT_STORE_DEPLOY_KEY }}
@@ -41,11 +42,13 @@ jobs:
           APP: ${{ inputs.app }}
           VERSION: ${{ inputs.version }}
         run: python3 -B tools/store_lab.py "$APP" ${VERSION:+--version "$VERSION"}
-      - name: Làm mới danh mục thử
+      - name: Đọc danh mục ứng dụng thử
+        run: python3 -B tools/store_publish.py pull "$CHANNEL" current
+      - name: Kiểm tra và ký danh mục ứng dụng thử
+        id: app_feed
         env:
           STORE_KEY: ${{ secrets.NXT_STORE_SIGNING_KEY }}
         run: |
-          python3 -B tools/store_publish.py pull "$CHANNEL" current
           umask 077
           key=$(mktemp)
           trap 'rm -f "$key"' EXIT
@@ -53,14 +56,45 @@ jobs:
           unset STORE_KEY
           code=0
           python3 -B tools/store_feed.py --lab --current current --out next --key "$key" || code=$?
+          echo "code=$code" >> "$GITHUB_OUTPUT"
           [[ $code == 0 || $code == 9 ]]
-          python3 -B tools/store_publish.py push "$CHANNEL" next
-          [[ $code == 0 ]]
+      - name: Đưa danh mục ứng dụng thử lên
+        run: python3 -B tools/store_publish.py push "$CHANNEL" next
+      - name: Đọc danh mục giao diện thử
+        id: theme_pull
+        if: "!cancelled() && steps.checkout.outcome == 'success'"
+        run: python3 -B tools/store_publish.py pull "$CHANNEL" current-themes themes
+      - name: Kiểm tra và ký danh mục giao diện thử
+        id: theme_feed
+        if: "!cancelled() && steps.theme_pull.outcome == 'success'"
+        env:
+          STORE_KEY: ${{ secrets.NXT_STORE_SIGNING_KEY }}
+        run: |
+          umask 077
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$STORE_KEY" > "$key"
+          unset STORE_KEY
+          init=""
+          [[ -f current-themes/TG5050.nts ]] || init="--initial"
+          code=0
+          python3 -B tools/theme_feed.py --lab --current current-themes --out next-themes --key "$key" $init || code=$?
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          [[ $code == 0 || $code == 9 ]]
+      - name: Đưa danh mục giao diện thử lên
+        id: theme_push
+        if: "!cancelled() && steps.theme_feed.outcome == 'success'"
+        run: python3 -B tools/store_publish.py push "$CHANNEL" next-themes themes
       # GitHub tắt lịch của kho 60 ngày không có thay đổi. Chỉ gia hạn hai lần mỗi tháng: gọi sau mỗi
       # lượt chạy có thể làm lịch bị tính lại từ đầu.
       - name: Giữ lịch chạy
-        if: github.event_name == 'schedule'
+        if: "!cancelled() && github.event_name == 'schedule'"
         run: |
           case $(date -u +%d%H) in 0100|1500) ;; *) exit 0 ;; esac
           curl -fsS --retry 3 -X PUT -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
             "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/workflows/thu.yml/enable"
+      - name: Báo gói không dùng được
+        if: "!cancelled() && (steps.app_feed.outputs.code == '9' || steps.theme_feed.outputs.code == '9')"
+        run: |
+          echo "Có ứng dụng hoặc giao diện thử không qua kiểm tra, xem các dòng ::error:: ở bước kiểm tra. Các mục hợp lệ khác đã cập nhật."
+          exit 1
